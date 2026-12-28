@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Absensi Kegiatan / Rapat</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+  <script src="https://cdn.jsdelivr.net/npm/signature_pad@4.1.7/dist/signature_pad.umd.min.js"></script>
+  <style>
+    body { background: #f4f6fb; font-family: 'Segoe UI', system-ui, sans-serif; }
+    .form-wrap { max-width: 600px; margin: 20px auto; padding: 0 12px; }
+    .card-main { border: none; border-radius: 16px; box-shadow: 0 4px 18px rgba(0,0,0,0.06); }
+    .sig-pad-wrap { border: 1.5px dashed #94a3b8; border-radius: 10px; background: #fff; overflow: hidden; }
+    #signatureCanvas { width: 100%; height: 200px; touch-action: none; display: block; }
+    .photo-preview { max-height: 170px; border-radius: 10px; margin-top: 8px; display: none; }
+  </style>
+</head>
+<body>
+  <div class="form-wrap">
+    <div id="loadingBox" class="card card-main p-5 text-center">
+      <div class="spinner-border text-primary mx-auto mb-3"></div>
+      <div class="text-muted">Memuat formulir absensi...</div>
+    </div>
+
+    <div id="formCard" class="card card-main p-4 d-none">
+      <div class="border-bottom pb-3 mb-4">
+        <span class="badge bg-primary-subtle text-primary mb-2">Form Daftar Hadir</span>
+        <h4 class="fw-bold mb-1" id="judulKegiatan">-</h4>
+        <div class="small text-muted" id="metaKegiatan"></div>
+      </div>
+
+      <form id="absenForm">
+        <div id="dynamicFields"></div>
+        <button type="submit" id="btnSubmit" class="btn btn-primary btn-lg w-100 mt-3 fw-semibold">
+          Simpan Absensi
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <datalist id="datalistPegawai"></datalist>
+
+  <script>
+    // === GANTI HANYA BARIS INI DENGAN URL /exec APPS SCRIPT ANDA ===
+    const API_URL = 'https://script.google.com/macros/s/AKfycby8ty3RXpmoDh7lIrSdqz0x3gBikJ0vpUonXwQ5Y2sfFnkDtZbu2ycTQNfG4wbP8Iuv/exec';
+
+    const params = new URLSearchParams(window.location.search);
+    const KEGIATAN_ID = params.get('id') || '';
+
+    let pegawaiList = [];
+    let bagianList = [];
+    let formFields = [];
+    let signaturePad = null;
+    let compressedPhotoBase64 = '';
+    const extraFilesBase64 = {};
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      if (!KEGIATAN_ID) {
+        showError('Link absensi tidak valid (ID kegiatan tidak ditemukan).');
+        return;
+      }
+
+      try {
+        const res = await fetch(`${API_URL}?api=1&action=getKegiatan&id=${encodeURIComponent(KEGIATAN_ID)}`);
+        const json = await res.json();
+        if (!json.success) throw new Error(json.message || 'Gagal memuat data kegiatan.');
+        initForm(json.data);
+      } catch (err) {
+        showError(err.message || 'Gagal terhubung ke server absensi.');
+      }
+    });
+
+    function showError(msg) {
+      document.getElementById('loadingBox').innerHTML = `
+        <div class="text-danger fw-semibold mb-1">Tidak Dapat Memuat Form</div>
+        <div class="small text-muted">${escapeHtml(msg)}</div>
+      `;
+    }
+
+    function initForm(data) {
+      pegawaiList = data.pegawai || [];
+      bagianList = data.bagianList || [];
+      formFields = data.kegiatan.fields || [];
+
+      document.title = 'Absensi - ' + data.kegiatan.namaKegiatan;
+      document.getElementById('judulKegiatan').textContent = data.kegiatan.namaKegiatan;
+      const meta = [data.kegiatan.tanggalIndo, data.kegiatan.tempat].filter(Boolean).join(' • ');
+      document.getElementById('metaKegiatan').textContent = meta;
+
+      document.getElementById('datalistPegawai').innerHTML =
+        pegawaiList.map(p => `<option value="${escapeHtml(p.nama)}"></option>`).join('');
+
+      document.getElementById('dynamicFields').innerHTML =
+        formFields.map(f => renderFieldHtml(f)).join('');
+
+      // Tampilkan card DULU sebelum hitung lebar canvas tanda tangan
+      document.getElementById('loadingBox').classList.add('d-none');
+      document.getElementById('formCard').classList.remove('d-none');
+
+      initSignaturePad();
+    }
+
+    function initSignaturePad() {
+      const canvas = document.getElementById('signatureCanvas');
+      if (!canvas) return;
+      const ratio = Math.max(window.devicePixelRatio || 1, 1);
+      canvas.width = canvas.offsetWidth * ratio;
+      canvas.height = canvas.offsetHeight * ratio;
+      canvas.getContext('2d').scale(ratio, ratio);
+      signaturePad = new SignaturePad(canvas, { penColor: '#0f172a' });
+    }
+
+    function parseDropdownOptions(rawOptions, fallbackList = []) {
+      if (Array.isArray(rawOptions)) {
+        return rawOptions.length ? rawOptions : fallbackList;
+      }
+      const parsed = String(rawOptions || '')
+        .split(/\r?\n/)
+        .map(x => x.trim())
+        .filter(Boolean);
+      return parsed.length ? parsed : fallbackList;
+    }
+
+    function renderFieldHtml(f) {
+      const req = f.required ? 'required' : '';
+      const star = f.required ? ' <span class="text-danger">*</span>' : '';
+
+      if (f.type === 'pegawai_auto') {
+        return `
+          <div class="mb-3">
+            <label class="form-label fw-semibold small">${escapeHtml(f.label)}${star}</label>
+            <input type="text" id="field_namaPegawai" list="datalistPegawai" class="form-control"
+              placeholder="Ketik & pilih nama pegawai..." oninput="onPegawaiSelected(this.value)" ${req}>
+          </div>`;
+      }
+
+      if (f.type === 'nip_auto') {
+        return `
+          <div class="mb-3">
+            <label class="form-label fw-semibold small">${escapeHtml(f.label)}${star}</label>
+            <input type="text" id="field_nip" class="form-control bg-light" placeholder="Terisi otomatis" ${req}>
+          </div>`;
+      }
+
+      if (f.type === 'bagian_select') {
+        const opts = parseDropdownOptions(f.options, bagianList);
+        return `
+          <div class="mb-3">
+            <label class="form-label fw-semibold small">${escapeHtml(f.label)}${star}</label>
+            <select id="field_bagian" class="form-select" ${req}>
+              <option value="">-- Pilih ${escapeHtml(f.label)} --</option>
+              ${opts.map(o => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`).join('')}
+            </select>
+          </div>`;
+      }
+
+      if (f.type === 'photo') {
+        return `
+          <div class="mb-3">
+            <label class="form-label fw-semibold small">${escapeHtml(f.label)}${star}</label>
+            <input type="file" id="field_foto" class="form-control" accept="image/*"
+              onchange="handlePhotoUpload(this)" ${req}>
+            <img id="photoPreview" class="photo-preview border">
+          </div>`;
+      }
+
+      if (f.type === 'signature') {
+        return `
+          <div class="mb-3">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <label class="form-label fw-semibold small mb-0">${escapeHtml(f.label)}${star}</label>
+              <button type="button" class="btn btn-sm btn-link text-danger p-0" onclick="signaturePad && signaturePad.clear()">Hapus TTD</button>
+            </div>
+            <div class="sig-pad-wrap">
+              <canvas id="signatureCanvas"></canvas>
+            </div>
+          </div>`;
+      }
+
+      if (f.type === 'select') {
+        const opts = parseDropdownOptions(f.options, []);
+        return `
+          <div class="mb-3">
+            <label class="form-label fw-semibold small">${escapeHtml(f.label)}${star}</label>
+            <select class="form-select extra-field" data-key="${f.key}" ${req}>
+              <option value="">-- Pilih --</option>
+              ${opts.map(o => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`).join('')}
+            </select>
+          </div>`;
+      }
+
+      if (f.type === 'file') {
+        return `
+          <div class="mb-3">
+            <label class="form-label fw-semibold small">${escapeHtml(f.label)}${star}</label>
+            <input type="file" class="form-control" onchange="handleExtraFile(this, '${f.key}')" ${req}>
+          </div>`;
+      }
+
+      return `
+        <div class="mb-3">
+          <label class="form-label fw-semibold small">${escapeHtml(f.label)}${star}</label>
+          <input type="text" class="form-control extra-field" data-key="${f.key}" ${req}>
+        </div>`;
+    }
+
+    function onPegawaiSelected(namaInput) {
+      const match = pegawaiList.find(p => p.nama.toLowerCase() === namaInput.trim().toLowerCase());
+      const nipEl = document.getElementById('field_nip');
+      const bagEl = document.getElementById('field_bagian');
+      if (match) {
+        if (nipEl) nipEl.value = match.nip || '';
+        if (bagEl && match.bagian) bagEl.value = match.bagian;
+      }
+    }
+
+    function handlePhotoUpload(input) {
+      const file = input.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = e => {
+        const img = new Image();
+        img.onload = () => {
+          const maxW = 900;
+          const scale = img.width > maxW ? maxW / img.width : 1;
+          const canvas = document.createElement('canvas');
+          canvas.width = img.width * scale;
+          canvas.height = img.height * scale;
+          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+          compressedPhotoBase64 = canvas.toDataURL('image/jpeg', 0.75);
+          const prev = document.getElementById('photoPreview');
+          prev.src = compressedPhotoBase64;
+          prev.style.display = 'block';
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function handleExtraFile(input, key) {
+      const file = input.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = e => { extraFilesBase64[key] = e.target.result; };
+      reader.readAsDataURL(file);
+    }
+
+    document.getElementById('absenForm').addEventListener('submit', async e => {
+      e.preventDefault();
+
+      const sigField = formFields.find(f => f.type === 'signature');
+      if (sigField && sigField.required && signaturePad && signaturePad.isEmpty()) {
+        return Swal.fire('Tanda Tangan Kosong', 'Silakan bubuhkan tanda tangan digital terlebih dahulu.', 'warning');
+      }
+
+      const extraFields = { ...extraFilesBase64 };
+      document.querySelectorAll('.extra-field').forEach(el => {
+        extraFields[el.dataset.key] = el.value;
+      });
+
+      const payload = {
+        kegiatanId: KEGIATAN_ID,
+        namaPegawai: document.getElementById('field_namaPegawai')?.value || '',
+        nip: document.getElementById('field_nip')?.value || '',
+        bagian: document.getElementById('field_bagian')?.value || '',
+        fotoBase64: compressedPhotoBase64,
+        signatureBase64: (signaturePad && !signaturePad.isEmpty()) ? signaturePad.toDataURL('image/png') : '',
+        extraFields
+      };
+
+      Swal.fire({ title: 'Menyimpan Absensi...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+
+      try {
+        // Pakai text/plain agar bebas CORS preflight pada Google Apps Script
+        const res = await fetch(API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'submitAbsensi', payload })
+        });
+        const json = await res.json();
+        if (!json.success) throw new Error(json.message || 'Gagal menyimpan absensi.');
+
+        await Swal.fire('Berhasil!', 'Kehadiran Anda telah tercatat.', 'success');
+        document.getElementById('absenForm').reset();
+        compressedPhotoBase64 = '';
+        const prev = document.getElementById('photoPreview');
+        if (prev) prev.style.display = 'none';
+        if (signaturePad) signaturePad.clear();
+      } catch (err) {
+        Swal.fire('Gagal Menyimpan', err.message, 'error');
+      }
+    });
+
+    function escapeHtml(s) {
+      return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+  </script>
+</body>
+</html>
