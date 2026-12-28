@@ -75,13 +75,17 @@
         <div class="review-box" id="reviewContent"></div>
       </div>
 
+      <div class="d-grid mt-3">
+        <button type="button" class="btn btn-secondary fw-semibold" onclick="tutupHalaman()">
+          <i class="bi bi-x-circle me-1"></i> Tutup Halaman
+        </button>
+      </div>
     </div>
   </div>
 
   <datalist id="datalistPegawai"></datalist>
 
   <script>
-    // === GANTI DENGAN URL /exec APPS SCRIPT ANDA ===
     const API_URL = 'https://script.google.com/macros/s/AKfycby8ty3RXpmoDh7lIrSdqz0x3gBikJ0vpUonXwQ5Y2sfFnkDtZbu2ycTQNfG4wbP8Iuv/exec';
 
     const params = new URLSearchParams(window.location.search);
@@ -126,8 +130,8 @@
       formFields = data.kegiatan.fields || [];
 
       document.title = ['Absensi', data.kegiatan.namaKegiatan, data.kegiatan.tanggalIndo]
-  .filter(Boolean)
-  .join(' ');
+        .filter(Boolean)
+        .join(' ');
       document.getElementById('judulKegiatan').textContent = data.kegiatan.namaKegiatan;
       const meta = [data.kegiatan.tanggalIndo, data.kegiatan.tempat].filter(Boolean).join(' • ');
       document.getElementById('metaKegiatan').textContent = meta;
@@ -346,19 +350,18 @@
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
-    function kembaliKeForm() {
-      document.getElementById('absenForm').reset();
-      compressedPhotoBase64 = '';
-      Object.keys(extraFilesBase64).forEach(k => delete extraFilesBase64[k]);
-      Object.keys(extraFileNames).forEach(k => delete extraFileNames[k]);
-
-      const prev = document.getElementById('photoPreview');
-      if (prev) prev.style.display = 'none';
-
-      document.getElementById('thankYouCard').classList.add('d-none');
-      document.getElementById('formCard').classList.remove('d-none');
-      initSignaturePad();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+    function tutupHalaman() {
+      window.close();
+      setTimeout(() => {
+        if (!window.closed) {
+          Swal.fire({
+            icon: 'info',
+            title: 'Absensi Selesai',
+            text: 'Browser memblokir tutup otomatis. Silakan tutup tab ini secara manual.',
+            confirmButtonText: 'OK'
+          });
+        }
+      }, 300);
     }
 
     document.getElementById('absenForm').addEventListener('submit', async e => {
