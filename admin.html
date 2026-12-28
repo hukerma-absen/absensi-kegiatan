@@ -149,6 +149,7 @@
 
     let authToken = localStorage.getItem('absensi_admin_token') || '';
     let kegiatanCache = [];
+    let lastPublicFormUrl = '';
     let bagianDefaultOptions = [
       'Informasi, Komunikasi Publik, dan Tata Usaha',
       'Hukum dan Kerja Sama'
@@ -242,6 +243,7 @@
     }
 
     function renderTable(publicFormUrl) {
+      let lastPublicFormUrl = '';
       const tbody = document.getElementById('tableBody');
       document.getElementById('statKegiatan').textContent = kegiatanCache.length;
       const totalHadir = kegiatanCache.reduce((s, x) => s + (x.jumlahHadir || 0), 0);
@@ -265,7 +267,7 @@
             <td class="text-center"><span class="badge bg-primary-subtle text-primary rounded-pill px-3">${k.jumlahHadir}</span></td>
             <td>
               <div class="btn-group btn-group-sm">
-                <button class="btn btn-outline-primary" onclick="copyLink('${shareUrl}')"><i class="bi bi-clipboard"></i> Salin</button>
+                <button class="btn btn-outline-primary" onclick="copyShareText('${k.id}')"><i class="bi bi-clipboard"></i> Salin</button>
                 <a class="btn btn-outline-secondary" href="${shareUrl}" target="_blank"><i class="bi bi-box-arrow-up-right"></i></a>
               </div>
             </td>
@@ -279,10 +281,32 @@
       }).join('');
     }
 
-    function copyLink(url) {
-      navigator.clipboard.writeText(url);
-      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Link absensi disalin!', showConfirmButton: false, timer: 1800 });
-    }
+    function copyShareText(id) {
+   const k = kegiatanCache.find(x => x.id === id);
+   if (!k) return;
+   const base = (lastPublicFormUrl || (window.location.origin + window.location.pathname.replace(/[^/]*$/, ''))).replace(/\/?$/, '/');
+   const shareUrl = `${base}?id=${encodeURIComponent(k.id)}`;
+
+   const lines = [
+     '*DAFTAR HADIR*',
+     `*${k.namaKegiatan}*`
+   ];
+   if (k.tanggalIndo) lines.push(`Tanggal: ${k.tanggalIndo}`);
+   if (k.tempat) lines.push(`Tempat: ${k.tempat}`);
+   lines.push('');
+   lines.push('Silakan mengisi absensi melalui tautan berikut:');
+   lines.push(shareUrl);
+
+   navigator.clipboard.writeText(lines.join('\n'));
+   Swal.fire({
+     toast: true,
+     position: 'top-end',
+     icon: 'success',
+     title: 'Teks & link absensi disalin!',
+     showConfirmButton: false,
+     timer: 1800
+   });
+ }
 
     function openModalCreate() {
       document.getElementById('modalTitle').textContent = 'Buat Absen Kegiatan Baru';
