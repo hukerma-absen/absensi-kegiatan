@@ -243,7 +243,7 @@
     }
 
     function renderTable(publicFormUrl) {
-      let lastPublicFormUrl = '';
+      lastPublicFormUrl = publicFormUrl;
       const tbody = document.getElementById('tableBody');
       document.getElementById('statKegiatan').textContent = kegiatanCache.length;
       const totalHadir = kegiatanCache.reduce((s, x) => s + (x.jumlahHadir || 0), 0);
